@@ -2,7 +2,7 @@
 
 # SYNTH.M5 FLASHER
 
-**Project page:** [synthtechlabs.github.io/projects/m5-flasher](https://synthtechlabs.github.io/projects/m5-flasher/) · **All SYNTH.UNIVERSE tools:** [synthtechlabs.github.io](https://synthtechlabs.github.io/)
+**Project page:** [synthtechlabs.github.io/projects/m5-flasher](https://synthtechlabs.github.io/projects/m5-flasher/) · **All SYNTH.UNIVERSE tools:** [synthtechlabs.github.io](https://synthtechlabs.github.io/) · **Help:** [support](https://synthtechlabs.github.io/support/)
 
 A small local web page that reads, backs up and writes the flash of **ESP32-S3 M5Stack devices** (StickS3, AtomS3R-CAM, AtomS3R with display) straight from a phone or PC browser over USB. It also includes a Termux bridge so `esptool` can flash through `termux-usb`.
 
@@ -58,6 +58,19 @@ If the browser route is not an option, `terminal/flash-usb.sh IMAGE.bin` writes 
 ## SYNTH.CONTROL
 
 Service entry for the Control Center: id `synth-m5-flasher`, port `37860`, start `bin/m5flasher start`, stop `bin/m5flasher stop`.
+
+<!-- credits -->
+## Credits
+
+SYNTH.M5 FLASHER builds on the work of these projects. Thank you!
+
+- [Termux](https://termux.dev/) — Termux contributors
+- [Node.js](https://nodejs.org/) — OpenJS Foundation
+- [esptool and esptool-js](https://github.com/espressif/esptool-js) — Espressif Systems
+- [web-serial-polyfill](https://github.com/google/web-serial-polyfill) — Google LLC
+
+All credits: [synthtechlabs.github.io/credits/](https://synthtechlabs.github.io/credits/). Names and logos belong to their owners; this project is independent and not affiliated with them.
+<!-- /credits -->
 
 ## License
 
