@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Start / stop / status of the SYNTH.M5 FLASHER page (loopback only).
+set -eu
+repo="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+port="${SYNTH_M5_FLASHER_PORT:-37860}"
+state="${SYNTH_M5_FLASHER_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/synth-m5-flasher}"
+mkdir -p "$state"
+alive(){ curl -fs --max-time 2 -o /dev/null "http://127.0.0.1:$port/"; }
+case "${1:-status}" in
+  start)
+    alive && { echo "already running on http://127.0.0.1:$port/"; exit 0; }
+    nohup node "$repo/src/server.cjs" </dev/null >"$state/service.log" 2>&1 &
+    echo $! > "$state/server.pid"
+    sleep 1
+    if alive; then echo "started: http://127.0.0.1:$port/"; else tail -3 "$state/service.log"; exit 1; fi ;;
+  stop)
+    if [ -s "$state/server.pid" ] && kill -0 "$(cat "$state/server.pid")" 2>/dev/null; then
+      kill "$(cat "$state/server.pid")"; rm -f "$state/server.pid"; echo stopped
+    else echo "not running"; fi ;;
+  status) alive && echo running || echo stopped ;;
+  *) echo "usage: m5flasher start|stop|status"; exit 2 ;;
+esac

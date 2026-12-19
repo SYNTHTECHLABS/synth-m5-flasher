@@ -1,0 +1,180 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SYNTH M5 Flasher</title>
+<style>
+body{margin:0;background:#0b0f14;color:#dbe7f3;font:15px system-ui,sans-serif;padding:14px;max-width:760px;margin:auto}
+h1{font-size:19px;margin:6px 0 2px}small,.mut{color:#8aa0b5}
+.card{background:#121923;border:1px solid #223042;border-radius:10px;padding:12px;margin:12px 0}
+button{background:#1d6fd6;color:#fff;border:0;border-radius:8px;padding:11px 14px;font-size:15px;margin:4px 4px 4px 0}
+button:disabled{background:#2a3644;color:#7b8a99}button.warn{background:#b4562a}
+select,input{background:#0b0f14;color:#dbe7f3;border:1px solid #2c3d52;border-radius:8px;padding:9px;font-size:15px}
+pre{background:#070a0e;border-radius:8px;padding:10px;white-space:pre-wrap;word-break:break-all;max-height:260px;overflow:auto;font-size:12px}
+.ok{color:#5fd38d}.err{color:#ff7a7a}.bar{height:10px;background:#223042;border-radius:6px;overflow:hidden}.bar i{display:block;height:100%;width:0;background:#1d6fd6}
+</style>
+<h1>SYNTH M5 Flasher</h1><small>Read &amp; back up · runs entirely locally · Stage 2: read, back up, write</small>
+<div class="card"><b>1 · Check browser</b><pre id="diag"></pre></div>
+<div class="card"><b>2 · Connect</b><div class="mut">Plug in the device in download mode (green LED), then tap Connect and select the <i>USB JTAG/serial</i> device.</div>
+<button id="bConn">Connect (Web Serial)</button><button id="bConnU">Connect (WebUSB)</button><button id="bDisc" disabled>Disconnect</button>
+<pre id="info">Not connected.</pre></div>
+<div class="card"><b>3 · Read backup</b><div class="mut">8 MiB in two parts (A: 0x0, B: 0x400000). The files are saved to your Downloads folder. Backups are expected in the folder served by the local server at <code>/backups</code> (default <code>~/.synth-m5/backups</code>); the hub tool <code>synth-m5-hub</code> creates verified backups there with <code>m5hub cambackup</code> / <code>displaybackup</code> / <code>backup</code>.</div>
+<select id="kind"><option value="CAM">AtomS3R-CAM</option><option value="DISPLAY">AtomS3R with display</option><option value="M5">StickS3</option></select>
+<select id="part"><option value="A">Part A only (important)</option><option value="B">Part B only</option><option value="AB">A and B</option></select><button id="bRead" disabled>Read backup A + B</button>
+<div class="bar"><i id="bar"></i></div><div id="state" class="mut">Ready.</div></div>
+<div class="card"><b>4 · Write (stage 2)</b>
+<div class="mut">Writes a <b>full image at 0x0</b>: the personal SYNTH image, or the 8 MiB backup to <b>restore</b> a device. Afterwards the chip verifies the written data by MD5.</div>
+<input type="file" id="wfile" accept=".bin,application/octet-stream" disabled>
+<div id="wInfo" class="mut">Connect first (step 2).</div>
+<div id="wBackups" class="mut"></div>
+<div id="wBox" hidden><div id="wWarn" style="color:#ffb86b"></div>
+<input type="text" id="wc1" autocomplete="off" spellcheck="false" style="width:100%;box-sizing:border-box;margin:4px 0">
+<input type="text" id="wc2" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Also type WRITE" style="width:100%;box-sizing:border-box;margin:4px 0">
+<button id="bWrite" class="warn" disabled>Write now</button></div>
+<div class="bar"><i id="wbar"></i></div><div id="wstate" class="mut">Ready.</div>
+<button id="bReset" disabled>Restart device</button></div>
+<div class="card"><b>Log</b><pre id="log"></pre></div>
+<script type="module">
+import {ESPLoader,Transport} from './esptool.js';
+import {serial as poly} from './wsp.js';
+import {md5} from './md5.js';
+const $=id=>document.getElementById(id),log=(s,c)=>{const l=$('log');l.textContent+=s+'\n';l.scrollTop=l.scrollHeight;};
+const hasSerial='serial' in navigator,hasUsb='usb' in navigator;
+$('diag').innerHTML='Web Serial: '+(hasSerial?'<span class=ok>yes</span>':'<span class=err>no</span>')+'\nWebUSB: '+(hasUsb?'<span class=ok>yes</span>':'<span class=err>no</span>')+'\nSecure context: '+(isSecureContext?'<span class=ok>yes</span>':'<span class=err>no</span>')+'\nMethod: '+(hasSerial?'Web Serial':hasUsb?'WebUSB (polyfill)':'none available');
+let api=null;
+let port=null,loader=null,transport=null,busy=false,devInfo=null,wplan=null,backups=[];
+const term={clean(){},writeLine:s=>log(s),write:s=>log(s)};
+const hex=(n,w=2)=>n.toString(16).padStart(w,'0');
+async function connect(mode){
+  if(busy)return;busy=true;
+  try{
+    api=mode==='usb'?poly:navigator.serial;
+    if(mode==='usb'&&!hasUsb)throw Error('WebUSB not available.');
+    if(mode==='serial'&&!hasSerial)throw Error('Web Serial not available.');
+    if(mode==='serial'){const known=await navigator.serial.getPorts();log('Web Serial: '+known.length+' already permitted device(s)');}
+    else{const dev=await navigator.usb.getDevices();log('WebUSB: '+dev.length+' already permitted device(s)');}
+    port=await api.requestPort({filters:[{usbVendorId:0x303a}]});
+    transport=new Transport(port,false);
+    loader=new ESPLoader({transport,baudrate:115200,terminal:term});
+    $('info').textContent='Connecting …';
+    const chip=await loader.main();
+    const mac=await loader.chip.readMac(loader);
+    const size=await loader.detectFlashSize();
+    devInfo={chip:loader.chip.CHIP_NAME||chip,mac,size};onConnected();
+    $('info').innerHTML='Chip: <b>'+chip+'</b>\nMAC: '+mac+'\nFlash: <b>'+(size||'unknown')+'</b>\n<span class=ok>Connected. Nothing has been written.</span>';
+    $('bRead').disabled=false;$('bDisc').disabled=false;$('bConn').disabled=true;$('bConnU').disabled=true;
+  }catch(e){$('info').innerHTML='<span class=err>Error: '+(e.message||e)+'</span>';log('ERROR '+(e.stack||e));}
+  finally{busy=false}
+}
+$('bConn').onclick=()=>connect('serial');$('bConnU').onclick=()=>connect('usb');
+$('bDisc').onclick=async()=>{try{await transport.disconnect()}catch{};location.reload()};
+function save(name,bytes){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},4000);}
+async function sha(b){const h=new Uint8Array(await crypto.subtle.digest('SHA-256',b));return [...h].map(x=>hex(x)).join('')}
+const CH=0x10000,TOTAL=0x800000,store=new Map(); // progress is kept if the connection drops
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+let wake=null;
+async function ping(){try{await loader.readFlashId();return true}catch{return false}}
+async function readChunk(addr){
+  let last;
+  for(let a=1;a<=5;a++){
+    try{return await loader.readFlash(addr,CH);}
+    catch(e){last=e;log('Chunk 0x'+addr.toString(16)+' attempt '+a+' failed: '+(e.message||e));
+      await sleep(900);try{transport.flushInput()}catch{}
+      if(!(await ping())){log('Chip no longer responds.');break;}}
+  }
+  throw last||Error('Read failed');
+}
+$('bRead').onclick=async()=>{
+  if(busy||!loader)return;busy=true;$('bRead').disabled=true;
+  const kind=$('kind').value;
+  try{
+    try{wake=await navigator.wakeLock.request('screen')}catch{log('Screen wake lock not available. Please keep the display on yourself.')}
+    loader.FLASH_READ_TIMEOUT=8000;
+    const want=$('part').value,bases=[...(want.includes('A')?[['A',0]]:[]),...(want.includes('B')?[['B',0x400000]]:[])];
+    for(const [tag,base] of bases){
+      for(let o=0;o<0x400000;o+=CH){
+        const addr=base+o;if(store.has(addr))continue;
+        const done=[...Array(0x400000/CH).keys()].filter(k=>store.has(base+k*CH)).length;
+        $('state').textContent='Part '+tag+' · 0x'+addr.toString(16)+' · '+Math.floor(done*CH*100/0x400000)+' %';
+        $('bar').style.width=(done*CH*100/0x400000)+'%';
+        const d=await readChunk(addr);
+        if(d.length!==CH)throw Error('Chunk 0x'+addr.toString(16)+' has '+d.length+' bytes instead of '+CH+'.');
+        store.set(addr,d);
+      }
+      $('bar').style.width='100%';$('state').textContent='Part '+tag+': verifying with MD5 on the chip …';
+      const buf=new Uint8Array(0x400000);
+      for(let o=0;o<0x400000;o+=CH)buf.set(store.get(base+o),o);
+      const local=md5(buf),chip=await loader.flashMd5sum(base,0x400000);
+      log('Part '+tag+' MD5 local '+local+' · chip '+chip+' · SHA-256 '+await sha(buf));
+      if(local!==chip)throw Error('MD5 of part '+tag+' differs from the chip. Nothing saved.');
+      save(kind+'-'+tag+'.bin',buf);
+      for(let o=0;o<0x400000;o+=CH)store.delete(base+o);   // free memory
+      $('state').innerHTML+='\n<span class=ok>Part '+tag+' verified and saved: '+kind+'-'+tag+'.bin</span>';
+      await sleep(1500);
+    }
+    $('state').innerHTML+='\nOptional, to verify the backup with the hub tool: m5hub '+({CAM:'cambackup',DISPLAY:'displaybackup',M5:'backup'})[kind];
+  }catch(e){
+    const got=store.size,all=TOTAL/CH;
+    $('state').innerHTML='<span class=err>'+(e.message||e)+'</span>\nAlready read: '+got+' of '+all+' chunks ('+Math.floor(got*100/all)+' %). Progress is kept. If the connection is lost: unplug and replug the cable briefly, enter download mode, do NOT reload the page, reconnect, then tap Read again.';
+    log('ERROR '+(e.stack||e));$('bConn').disabled=false;$('bConnU').disabled=false;
+  }
+  finally{busy=false;$('bRead').disabled=false;try{wake&&wake.release()}catch{}}
+};
+
+// ===== Stage 2: Write =====
+const KINDNAME={CAM:'AtomS3R-CAM',DISPLAY:'AtomS3R with display',M5:'StickS3'},BKPAT={CAM:/^AtomS3R-CAM-/,DISPLAY:/^AtomS3R-Display-/,M5:/^StickS3-/};
+async function loadBackups(){try{backups=(await (await fetch('/backups',{cache:'no-store'})).json()).list}catch{backups=[]}showBackups()}
+function showBackups(){
+  const k=$('kind').value,m=backups.filter(b=>BKPAT[k].test(b.name));
+  $('wBackups').innerHTML=m.length?'<span class=ok>Backup found:</span> '+m.map(b=>b.name+' ('+(b.size/1048576).toFixed(0)+' MiB)').join(', '):'<span class=err>No verified backup for '+KINDNAME[k]+' found in the backups folder (/backups, default ~/.synth-m5/backups). Writing is locked. Read parts A+B first; optionally verify with <code>m5hub '+({CAM:'cambackup',DISPLAY:'displaybackup',M5:'backup'})[k]+'</code>.</span>';
+  return m.length>0;
+}
+$('kind').addEventListener('change',()=>{showBackups();if($('wfile').files[0])analyseFile()});
+function onConnected(){$('wfile').disabled=false;$('wInfo').textContent='Choose a file.';loadBackups()}
+function analyse(u8,name){
+  const bad=[],dv=u8.length>=16?new DataView(u8.buffer,u8.byteOffset):null;
+  if(u8.length<0x8002||u8.length>0x800000)bad.push('Size '+u8.length+' bytes does not fit (0x8002 to 8 MiB).');
+  if(u8[0]!==0xE9)bad.push('Not an ESP image: magic byte 0xE9 missing at 0x0.');
+  else if(dv.getUint16(12,true)!==9)bad.push('Image is not for ESP32-S3 (chip ID '+dv.getUint16(12,true)+').');
+  if(u8[0x8000]!==0xAA||u8[0x8001]!==0x50)bad.push('No partition table at 0x8000. This is not a full image.');
+  let kind=null,why='';
+  const rec=String.fromCharCode(...u8.slice(0x9000,0x9008));
+  if(rec==='SYNTHM52'){kind=({C:'CAM',D:'DISPLAY'})[String.fromCharCode(u8[0x9008])]||null;why='personal SYNTH image'}
+  else if(u8.length===0x800000){why='8 MiB backup (restore)'}
+  else if(/launcher/i.test(name)){kind='M5';why='M5Launcher'}
+  return {bad,kind,why};
+}
+async function analyseFile(){
+  const f=$('wfile').files[0];wplan=null;$('wBox').hidden=true;if(!f)return;
+  const u8=new Uint8Array(await f.arrayBuffer()),a=analyse(u8,f.name),sel=$('kind').value;
+  const probs=[...a.bad];
+  if(a.kind&&a.kind!==sel)probs.push('The file belongs to '+KINDNAME[a.kind]+', but '+KINDNAME[sel]+' is selected.');
+  if(devInfo){if(!/ESP32-S3/.test(devInfo.chip))probs.push('Connected chip is '+devInfo.chip+', expected ESP32-S3.');if(devInfo.size!=='8MB')probs.push('Flash is '+devInfo.size+', expected 8MB.');}
+  if(!showBackups())probs.push('No backup for this device in the backups folder.');
+  const h=await sha(u8);
+  $('wInfo').innerHTML='<b>'+f.name+'</b> · '+u8.length+' bytes'+(a.why?' · '+a.why:'')+'<br>SHA-256 <code>'+h+'</code>'+(probs.length?'<br><span class=err>'+probs.join('<br>')+'</span>':'<br><span class=ok>File checks passed.</span>');
+  if(probs.length)return;
+  const tail=(devInfo.mac||'').replace(/[^0-9a-f]/gi,'').toLowerCase().slice(-4);
+  wplan={data:u8,name:f.name,sha:h,tail,restore:u8.length===0x800000};
+  $('wWarn').innerHTML='⚠ Replaces the <b>bootloader, partition table and all apps</b> on the device with MAC <b>'+devInfo.mac+'</b> ('+u8.length+' bytes from 0x0). Keep the device plugged in and this phone awake. Do not unplug.';
+  $('wc1').value='';$('wc2').value='';$('wc1').placeholder='Enter the last 4 characters of the MAC ('+tail+')';
+  $('bWrite').disabled=true;$('wBox').hidden=false;
+}
+$('wfile').onchange=analyseFile;
+function wcheck(){$('bWrite').disabled=!wplan||busy||$('wc1').value.trim().toLowerCase()!==wplan.tail||$('wc2').value.trim()!=='WRITE'}
+$('wc1').oninput=wcheck;$('wc2').oninput=wcheck;
+$('bWrite').onclick=async()=>{
+  if(busy||!loader||!wplan)return;const w=wplan;wplan=null;busy=true;$('bWrite').disabled=true;$('wfile').disabled=true;$('bRead').disabled=true;
+  try{
+    try{wake=await navigator.wakeLock.request('screen')}catch{log('Screen wake lock not available. Please keep the display on yourself.')}
+    log('WRITE '+w.name+' · '+w.data.length+' bytes · SHA-256 '+w.sha);
+    $('wstate').textContent='Writing …';$('wbar').style.width='0';
+    await loader.writeFlash({fileArray:[{data:w.data,address:0}],flashSize:'keep',flashMode:'keep',flashFreq:'keep',eraseAll:false,compress:true,
+      reportProgress:(i,done,total)=>{const pc=Math.floor(done*100/total);$('wbar').style.width=pc+'%';$('wstate').textContent='Writing … '+pc+' %'},calculateMD5Hash:md5});
+    $('wbar').style.width='100%';
+    $('wstate').innerHTML='<span class=ok>Written and verified by the chip via MD5.</span>\n'+(w.restore?'Factory firmware restored.':'Now restart: briefly unplug and replug the device without holding the reset button.');
+    $('bReset').disabled=false;log('WRITE OK · MD5 verified');
+  }catch(e){
+    $('wstate').innerHTML='<span class=err>'+(e.message||e)+'</span>\nThe device stays in download mode and can be written again. If necessary, write the 8 MiB backup back.';
+    log('WRITE ERROR '+(e.stack||e));
+  }finally{busy=false;$('wfile').disabled=false;$('bRead').disabled=false;try{wake&&wake.release()}catch{}}
+};
+$('bReset').onclick=async()=>{try{await loader.after('hard_reset');$('wstate').textContent='Restart triggered. If the device does not start: briefly unplug and replug it.'}catch(e){$('wstate').textContent='Please unplug and replug the device.'}};
+</script></html>
