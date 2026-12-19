@@ -1,3 +1,5 @@
+<p align="left"><a href="https://synthtechlabs.github.io/"><img src="docs/logo.png" width="84" alt="SYNTH Tech Labs"></a></p>
+
 # SYNTH.M5 FLASHER
 
 **Project page:** [synthtechlabs.github.io/projects/m5-flasher](https://synthtechlabs.github.io/projects/m5-flasher/) · **All SYNTH.UNIVERSE tools:** [synthtechlabs.github.io](https://synthtechlabs.github.io/)
