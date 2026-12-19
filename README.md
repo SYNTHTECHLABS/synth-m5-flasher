@@ -1,5 +1,7 @@
 # SYNTH.M5 FLASHER
 
+**Project page:** [synthtechlabs.github.io/projects/m5-flasher](https://synthtechlabs.github.io/projects/m5-flasher/) · **All SYNTH.UNIVERSE tools:** [synthtechlabs.github.io](https://synthtechlabs.github.io/)
+
 A small local web page that reads, backs up and writes the flash of **ESP32-S3 M5Stack devices** (StickS3, AtomS3R-CAM, AtomS3R with display) straight from a phone or PC browser over USB. It also includes a Termux bridge so `esptool` can flash through `termux-usb`.
 
 Part of [SYNTH.UNIVERSE](https://github.com/SYNTHTECHLABS/synth-control). Companion tool: [synth-m5-hub](https://github.com/SYNTHTECHLABS/synth-m5-hub) (creates personalised images, talks to the devices over Wi-Fi).
